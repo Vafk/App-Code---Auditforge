@@ -1,0 +1,3003 @@
+import SwiftUI
+import Combine
+
+private let baseURL = "http://127.0.0.1:8000"
+enum AuditTheme {
+    static let accent = Color(red: 1.0, green: 0.65, blue: 0.30)
+    static let background = Color(red: 0.055, green: 0.065, blue: 0.085)
+    static let surface = Color(red: 0.105, green: 0.12, blue: 0.15)
+    static let border = Color.white.opacity(0.08)
+}
+// MARK: - Main App
+
+struct ContentView: View {
+    @State private var isLoggedIn = false
+    @State private var selectedRole = "admin"
+    @State private var password = ""
+    @State private var errorMessage = ""
+    @State private var isLoading = false
+
+    var body: some View {
+        Group {
+            if isLoggedIn {
+                MainTabView()
+            } else {
+                loginScreen
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+
+    private var loginScreen: some View {
+        ZStack {
+            AuditTheme.background.ignoresSafeArea()
+
+            Circle()
+                .fill(AuditTheme.accent.opacity(0.10))
+                .frame(width: 300, height: 300)
+                .blur(radius: 90)
+                .offset(x: 140, y: -260)
+
+            VStack(spacing: 28) {
+                Spacer()
+
+                VStack(spacing: 18) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 25)
+                            .fill(AuditTheme.surface)
+                            .frame(width: 90, height: 90)
+
+                        RoundedRectangle(cornerRadius: 25)
+                            .stroke(AuditTheme.accent.opacity(0.35), lineWidth: 1)
+                            .frame(width: 90, height: 90)
+
+                        Image(systemName: "shield.lefthalf.filled")
+                            .font(.system(size: 42))
+                            .foregroundStyle(AuditTheme.accent)
+                    }
+
+                    VStack(spacing: 7) {
+                        Text("AUDITFORGE")
+                            .font(.system(size: 30, weight: .black, design: .rounded))
+                            .tracking(2)
+
+                        Text("QUALITY INTELLIGENCE PLATFORM")
+                            .font(.system(size: 10, weight: .semibold))
+                            .tracking(2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 17) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Welcome back")
+                            .font(.title2.bold())
+
+                        Text("Sign in to access your audit workspace.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("ACCOUNT TYPE")
+                            .font(.caption2.bold())
+                            .tracking(1.2)
+                            .foregroundStyle(.secondary)
+
+                        Picker("Account type", selection: $selectedRole) {
+                            Text("Reviewer").tag("admin")
+                            Text("Operator").tag("client")
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("PASSWORD")
+                            .font(.caption2.bold())
+                            .tracking(1.2)
+                            .foregroundStyle(.secondary)
+
+                        SecureField("Enter your password", text: $password)
+                            .padding(15)
+                            .background(AuditTheme.background)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(AuditTheme.border, lineWidth: 1)
+                            }
+                    }
+
+                    if !errorMessage.isEmpty {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+
+                    Button {
+                        Task { await login() }
+                    } label: {
+                        HStack {
+                            if isLoading {
+                                ProgressView().tint(.black)
+                            } else {
+                                Text("Access Workspace")
+                                Spacer()
+                                Image(systemName: "arrow.right")
+                            }
+                        }
+                        .font(.headline)
+                        .foregroundStyle(.black)
+                        .padding(17)
+                        .frame(maxWidth: .infinity)
+                        .background(AuditTheme.accent)
+                        .clipShape(RoundedRectangle(cornerRadius: 13))
+                    }
+                    .disabled(isLoading || password.isEmpty)
+                }
+                .padding(23)
+                .background(AuditTheme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 22))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22)
+                        .stroke(AuditTheme.border, lineWidth: 1)
+                }
+
+                Spacer()
+
+                Text("SECURE AUDIT WORKSPACE  •  AUDITFORGE")
+                    .font(.system(size: 9, weight: .medium))
+                    .tracking(1.3)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(24)
+        }
+    }
+
+    @MainActor
+    private func login() async {
+        isLoading = true
+        errorMessage = ""
+
+        guard let url = URL(string: "\(baseURL)/api/login") else {
+            errorMessage = "Invalid server address."
+            isLoading = false
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        do {
+            request.httpBody = try JSONSerialization.data(
+                withJSONObject: ["role": selectedRole, "password": password]
+            )
+
+            let (_, response) = try await URLSession.shared.data(for: request)
+
+            guard let http = response as? HTTPURLResponse else {
+                errorMessage = "Could not contact the server."
+                isLoading = false
+                return
+            }
+
+            if http.statusCode == 200 {
+                isLoggedIn = true
+                password = ""
+            } else if http.statusCode == 401 {
+                errorMessage = "Incorrect password."
+            } else {
+                errorMessage = "Server error: \(http.statusCode)"
+            }
+        } catch {
+            errorMessage = "Connection failed. Check that the backend is running."
+        }
+
+        isLoading = false
+    }
+}
+
+// MARK: - Main Tabs
+
+struct MainTabView: View {
+    var body: some View {
+        TabView {
+            OverviewView()
+                .tabItem { Label("Overview", systemImage: "chart.bar.fill") }
+
+            InvestigationsView()
+                .tabItem { Label("Investigations", systemImage: "magnifyingglass") }
+
+            EvidenceView()
+                .tabItem { Label("Evidence", systemImage: "folder.fill") }
+
+            AICoachView()
+                .tabItem { Label("AI Coach", systemImage: "sparkles") }
+        }
+        .tint(AuditTheme.accent)
+    }
+}
+
+// MARK: - Assessment
+
+struct AssessmentSummary {
+    let documentCount: Int
+    let findingCount: Int
+    let evidenceFoundCount: Int
+    let partialCount: Int
+    let indexedCount: Int
+    let visionNeededCount: Int
+}
+
+@MainActor
+final class AssessmentViewModel: ObservableObject {
+    @Published var assessment: AssessmentSummary?
+    @Published var isLoading = false
+    @Published var errorMessage = ""
+
+    func loadAssessment() async {
+        isLoading = true
+        errorMessage = ""
+
+        guard let url = URL(string: "\(baseURL)/api/assessment") else {
+            errorMessage = "Invalid server address."
+            isLoading = false
+            return
+        }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+
+            guard let http = response as? HTTPURLResponse,
+                  http.statusCode == 200 else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                errorMessage = code == 401
+                    ? "Your session expired. Please sign in again."
+                    : "Server error: \(code)"
+                isLoading = false
+                return
+            }
+
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            let documents = json["documents"] as? [[String: Any]] ?? []
+            let findings = json["findings"] as? [[String: Any]] ?? []
+            let clauses = json["clauses"] as? [[String: Any]] ?? []
+            let counts = json["counts"] as? [String: Any] ?? [:]
+
+            assessment = AssessmentSummary(
+                documentCount: documents.count,
+                findingCount: findings.count,
+                evidenceFoundCount: clauses.filter {
+                    ($0["status"] as? String) == "evidence_found"
+                }.count,
+                partialCount: clauses.filter {
+                    ($0["status"] as? String) == "partial"
+                }.count,
+                indexedCount: counts["indexed"] as? Int ?? 0,
+                visionNeededCount: counts["vision_needed"] as? Int ?? 0
+            )
+        } catch {
+            errorMessage = "Could not connect. Make sure the backend is running."
+        }
+
+        isLoading = false
+    }
+}
+
+// MARK: - Overview
+
+struct OverviewView: View {
+    @StateObject private var model = AssessmentViewModel()
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    header
+                    connectionCard
+
+                    if model.isLoading && model.assessment == nil {
+                        ProgressView("Loading assessment...")
+                            .frame(maxWidth: .infinity)
+                            .padding(35)
+                    } else if !model.errorMessage.isEmpty {
+                        errorView
+                    } else if let data = model.assessment {
+                        assessmentCards(data)
+                        evidenceOverview(data)
+                        documentProcessing(data)
+                        attentionCard(data)
+
+                        Text("AuditForge supports assessment and audit preparation. Results require human review and do not represent ISO certification.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Button {
+                        Task { await model.loadAssessment() }
+                    } label: {
+                        Label("Refresh Dashboard", systemImage: "arrow.clockwise")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(AuditTheme.accent)
+                    .disabled(model.isLoading)
+                }
+                .padding()
+            }
+            .background(AuditTheme.background)
+            .navigationTitle("AuditForge")
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await model.loadAssessment() }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("QUALITY INTELLIGENCE")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(2.5)
+                        .foregroundStyle(AuditTheme.accent)
+
+                    Text("Dashboard")
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundStyle(.white)
+
+                    Text("Your audit workspace at a glance.")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+
+                Spacer()
+
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.system(size: 25, weight: .medium))
+                    .foregroundStyle(AuditTheme.accent)
+                    .frame(width: 58, height: 58)
+                    .background(AuditTheme.accent.opacity(0.10))
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18)
+                            .stroke(AuditTheme.accent.opacity(0.2), lineWidth: 1)
+                    }
+            }
+        }
+    }
+
+    private var connectionCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "bolt.fill")
+                .font(.title2)
+                .foregroundStyle(.orange)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Assessment Dashboard").font(.headline)
+                Text("Live assessment data")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Circle()
+                .fill(model.assessment != nil ? Color.green : Color.gray)
+                .frame(width: 10, height: 10)
+        }
+        .padding()
+        .background(AuditTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var errorView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.largeTitle)
+                .foregroundStyle(.orange)
+
+            Text(model.errorMessage)
+                .multilineTextAlignment(.center)
+
+            Button("Try Again") {
+                Task { await model.loadAssessment() }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+        }
+        .frame(maxWidth: .infinity)
+        .padding()
+    }
+
+    private func assessmentCards(_ d: AssessmentSummary) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Assessment Summary").font(.title3.bold())
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                DashboardCard(
+                    title: "Documents",
+                    value: "\(d.documentCount)",
+                    subtitle: "Total records",
+                    icon: "doc.text.fill",
+                    color: .blue
+                )
+
+                DashboardCard(
+                    title: "Findings",
+                    value: "\(d.findingCount)",
+                    subtitle: "Require review",
+                    icon: "exclamationmark.triangle.fill",
+                    color: .orange
+                )
+
+                DashboardCard(
+                    title: "Evidence Found",
+                    value: "\(d.evidenceFoundCount)",
+                    subtitle: "Evidence identified",
+                    icon: "checkmark.circle.fill",
+                    color: .green
+                )
+
+                DashboardCard(
+                    title: "Partial",
+                    value: "\(d.partialCount)",
+                    subtitle: "Partial coverage",
+                    icon: "clock.fill",
+                    color: .yellow
+                )
+            }
+        }
+    }
+
+    private func evidenceOverview(_ d: AssessmentSummary) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Evidence Overview").font(.title3.bold())
+
+            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Evidence identified").font(.subheadline)
+                    Text("\(d.evidenceFoundCount)")
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(.green)
+                }
+
+                Spacer()
+
+                VStack(alignment: .trailing, spacing: 5) {
+                    Text("Partial coverage").font(.subheadline)
+                    Text("\(d.partialCount)")
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            ProgressView(
+                value: Double(d.evidenceFoundCount),
+                total: Double(max(d.evidenceFoundCount + d.partialCount, 1))
+            )
+            .tint(.green)
+
+            Text("Comparison of identified and partial evidence.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func documentProcessing(_ d: AssessmentSummary) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Document Processing").font(.title3.bold())
+
+            HStack {
+                Label("Indexed", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Spacer()
+                Text("\(d.indexedCount) / \(d.documentCount)")
+                    .font(.headline)
+            }
+
+            ProgressView(
+                value: Double(d.indexedCount),
+                total: Double(max(d.documentCount, 1))
+            )
+            .tint(.green)
+
+            Divider()
+
+            HStack {
+                Label("Scans needing review", systemImage: "eye.fill")
+                    .foregroundStyle(.orange)
+                Spacer()
+                Text("\(d.visionNeededCount)").font(.headline)
+            }
+
+            Text("Some documents may need additional visual processing or human review.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func attentionCard(_ d: AssessmentSummary) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Needs Attention", systemImage: "bell.badge.fill")
+                .font(.headline)
+                .foregroundStyle(.orange)
+
+            Text("\(d.findingCount) findings are awaiting review.")
+                .font(.subheadline)
+
+            Text("Review findings before making decisions about quality or compliance.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+}
+    struct DashboardCard: View {
+        let title: String
+        let value: String
+        let subtitle: String
+        let icon: String
+        let color: Color
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(color)
+                        .frame(width: 36, height: 36)
+                        .background(color.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 11))
+
+                    Spacer()
+
+                    Circle()
+                        .fill(color.opacity(0.8))
+                        .frame(width: 6, height: 6)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(value)
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .contentTransition(.numericText())
+
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(15)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AuditTheme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18)
+                    .stroke(AuditTheme.border, lineWidth: 1)
+            }
+        }
+    }
+// MARK: - Investigations
+
+struct InvestigationCase: Decodable, Identifiable {
+    let id: String
+    let label: String
+    let kind: String
+
+    enum CodingKeys: String, CodingKey { case id, label, kind }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+
+        if let s = try? c.decode(String.self, forKey: .id) {
+            id = s
+        } else if let i = try? c.decode(Int.self, forKey: .id) {
+            id = String(i)
+        } else {
+            id = UUID().uuidString
+        }
+
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? "Untitled case"
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "Investigation"
+    }
+}
+
+@MainActor
+final class InvestigationsViewModel: ObservableObject {
+    @Published var cases: [InvestigationCase] = []
+    @Published var isLoading = false
+    @Published var errorMessage = ""
+
+    func loadCases() async {
+        isLoading = true
+        errorMessage = ""
+
+        guard let url = URL(string: "\(baseURL)/api/cases") else {
+            errorMessage = "Invalid server address."
+            isLoading = false
+            return
+        }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+
+            guard let http = response as? HTTPURLResponse,
+                  http.statusCode == 200 else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                errorMessage = code == 401
+                    ? "Your session expired. Please sign in again."
+                    : "Unable to load investigations. Server error: \(code)"
+                isLoading = false
+                return
+            }
+
+            cases = try JSONDecoder().decode([InvestigationCase].self, from: data)
+        } catch {
+            errorMessage = "Could not load investigations."
+        }
+
+        isLoading = false
+    }
+}
+
+
+struct InvestigationsView: View {
+    @StateObject private var model = InvestigationsViewModel()
+    @State private var searchText = ""
+
+    private var filteredCases: [InvestigationCase] {
+        model.cases.filter {
+            searchText.isEmpty ||
+            $0.label.localizedCaseInsensitiveContains(searchText) ||
+            $0.id.localizedCaseInsensitiveContains(searchText) ||
+            $0.kind.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AuditTheme.background.ignoresSafeArea()
+
+                Group {
+                    if model.isLoading && model.cases.isEmpty {
+                        ProgressView("Loading investigations...")
+                            .tint(AuditTheme.accent)
+
+                    } else if !model.errorMessage.isEmpty && model.cases.isEmpty {
+                        errorView
+
+                    } else {
+                        caseLibrary
+                    }
+                }
+            }
+            .navigationTitle("Investigations")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await model.loadCases() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(model.isLoading)
+                }
+            }
+            .task {
+                await model.loadCases()
+            }
+        }
+        .tint(AuditTheme.accent)
+    }
+
+    private var caseLibrary: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                header
+                searchBar
+                overviewCard
+                casesSection
+            }
+            .padding()
+        }
+        .refreshable {
+            await model.loadCases()
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("INVESTIGATION WORKSPACE")
+                        .font(.caption.bold())
+                        .tracking(1.5)
+                        .foregroundStyle(AuditTheme.accent)
+
+                    Text("Case Library")
+                        .font(.largeTitle.bold())
+                }
+
+                Spacer()
+
+                Image(systemName: "folder.badge.magnifyingglass")
+                    .font(.system(size: 37))
+                    .foregroundStyle(AuditTheme.accent)
+            }
+
+            Text("Explore investigation records, review findings, and trace supporting evidence.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(AuditTheme.accent)
+
+            TextField("Search cases, IDs, or types...", text: $searchText)
+                .font(.subheadline)
+                .autocorrectionDisabled()
+
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(15)
+        .background(AuditTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(AuditTheme.border, lineWidth: 1)
+        }
+    }
+
+    private var overviewCard: some View {
+        HStack(spacing: 15) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: 23))
+                .foregroundStyle(AuditTheme.accent)
+                .frame(width: 48, height: 48)
+                .background(AuditTheme.accent.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Investigation Records")
+                    .font(.subheadline.bold())
+
+                Text("Cases returned by your assessment workspace")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Text("\(model.cases.count)")
+                .font(.system(size: 27, weight: .bold, design: .rounded))
+                .foregroundStyle(AuditTheme.accent)
+        }
+        .padding(16)
+        .background(AuditTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18)
+                .stroke(AuditTheme.border, lineWidth: 1)
+        }
+    }
+
+    private var casesSection: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack {
+                Text("All Cases")
+                    .font(.title3.bold())
+
+                Spacer()
+
+                Text("\(filteredCases.count) RESULTS")
+                    .font(.caption2.bold())
+                    .tracking(0.8)
+                    .foregroundStyle(.secondary)
+            }
+
+            if filteredCases.isEmpty {
+                ContentUnavailableView.search(text: searchText)
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                    .background(AuditTheme.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+            } else {
+                LazyVStack(spacing: 12) {
+                    ForEach(filteredCases) { item in
+                        NavigationLink {
+                            CaseDetailSheet(caseItem: item)
+                        } label: {
+                            caseRow(item)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func caseRow(_ item: InvestigationCase) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: 21))
+                .foregroundStyle(AuditTheme.accent)
+                .frame(width: 49, height: 49)
+                .background(AuditTheme.accent.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text(item.label)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+
+                Text(item.kind.replacingOccurrences(of: "_", with: " ").capitalized)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Text("ID  •  \(item.id)")
+                    .font(.system(size: 10, weight: .medium))
+                    .tracking(0.5)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            Image(systemName: "arrow.up.right")
+                .font(.caption.bold())
+                .foregroundStyle(AuditTheme.accent)
+        }
+        .padding(15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AuditTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 17))
+        .overlay {
+            RoundedRectangle(cornerRadius: 17)
+                .stroke(AuditTheme.border, lineWidth: 1)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 17))
+    }
+
+    private var errorView: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.largeTitle)
+                .foregroundStyle(AuditTheme.accent)
+
+            Text("Unable to Load Cases")
+                .font(.headline)
+
+            Text(model.errorMessage)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            Button("Try Again") {
+                Task { await model.loadCases() }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(AuditTheme.accent)
+        }
+        .padding()
+    }
+}
+
+// MARK: - Case Detail Models
+
+struct CaseEvidence: Decodable, Identifiable {
+    let doc: String?
+    let file: String
+    let location: String
+    let excerpt: String?
+
+    var id: String { "\(doc ?? file)-\(location)" }
+}
+
+struct CaseEvent: Decodable, Identifiable {
+    let date: String
+    let label: String
+    let kind: String
+    let note: String
+    let evidence: [CaseEvidence]
+    let future: Bool
+
+    var id: String { "\(date)-\(label)-\(kind)" }
+
+    enum CodingKeys: String, CodingKey {
+        case date, label, kind, note, evidence, future
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        date = try c.decodeIfPresent(String.self, forKey: .date) ?? ""
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? "Event"
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "record"
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        evidence = try c.decodeIfPresent([CaseEvidence].self, forKey: .evidence) ?? []
+        future = try c.decodeIfPresent(Bool.self, forKey: .future) ?? false
+    }
+}
+
+struct CaseFlag: Decodable, Identifiable {
+    let title: String
+    let detail: String
+    let kind: String
+    let evidence: [CaseEvidence]
+
+    var id: String { "\(title)-\(detail)" }
+
+    enum CodingKeys: String, CodingKey { case title, detail, kind, evidence }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Review observation"
+        detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "gap"
+        evidence = try c.decodeIfPresent([CaseEvidence].self, forKey: .evidence) ?? []
+    }
+}
+
+struct CaseFact: Decodable, Identifiable {
+    let label: String
+    let value: String
+    let detail: String
+    let evidence: [CaseEvidence]
+
+    var id: String { "\(label)-\(value)" }
+
+    enum CodingKeys: String, CodingKey { case label, value, detail, evidence }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? "Fact"
+        value = try c.decodeIfPresent(String.self, forKey: .value) ?? ""
+        detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        evidence = try c.decodeIfPresent([CaseEvidence].self, forKey: .evidence) ?? []
+    }
+}
+
+struct CaseDetailResponse: Decodable {
+    let id: String
+    let asOf: String
+    let events: [CaseEvent]
+    let flags: [CaseFlag]
+    let actions: [String]
+    let facts: [CaseFact]
+    let notice: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, events, flags, actions, facts, notice
+        case asOf = "as_of"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        asOf = try c.decodeIfPresent(String.self, forKey: .asOf) ?? ""
+        events = try c.decodeIfPresent([CaseEvent].self, forKey: .events) ?? []
+        flags = try c.decodeIfPresent([CaseFlag].self, forKey: .flags) ?? []
+        actions = try c.decodeIfPresent([String].self, forKey: .actions) ?? []
+        facts = try c.decodeIfPresent([CaseFact].self, forKey: .facts) ?? []
+        notice = try c.decodeIfPresent(String.self, forKey: .notice) ?? ""
+    }
+}
+
+// MARK: - Case Detail View Model
+
+@MainActor
+final class CaseDetailViewModel: ObservableObject {
+    @Published var detail: CaseDetailResponse?
+    @Published var isLoading = false
+    @Published var errorMessage = ""
+
+    func loadCase(caseID: String) async {
+        isLoading = true
+        errorMessage = ""
+
+        var components = URLComponents(string: "\(baseURL)/api/case")
+        components?.queryItems = [URLQueryItem(name: "id", value: caseID)]
+
+        guard let url = components?.url else {
+            errorMessage = "Invalid case address."
+            isLoading = false
+            return
+        }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+
+            guard let http = response as? HTTPURLResponse else {
+                errorMessage = "Invalid server response."
+                isLoading = false
+                return
+            }
+
+            guard http.statusCode == 200 else {
+                errorMessage = http.statusCode == 401
+                    ? "Your session expired. Please sign in again."
+                    : "Unable to load case details. Server error: \(http.statusCode)"
+                isLoading = false
+                return
+            }
+
+            detail = try JSONDecoder().decode(CaseDetailResponse.self, from: data)
+        } catch {
+            errorMessage = "Could not load the investigation details."
+        }
+
+        isLoading = false
+    }
+}
+
+// MARK: - Evidence Trace Models
+
+struct TraceEvidence: Decodable, Identifiable {
+    let doc: String?
+    let file: String?
+    let location: String?
+    let excerpt: String?
+
+    var id: String { "\(doc ?? "")-\(file ?? "")-\(location ?? "")" }
+}
+
+struct TraceConfidence: Decodable {
+    let value: String
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+
+        if let s = try? c.decode(String.self) {
+            value = s
+        } else if let n = try? c.decode(Double.self) {
+            value = "\(n)"
+        } else if let n = try? c.decode(Int.self) {
+            value = "\(n)"
+        } else {
+            value = "Not provided"
+        }
+    }
+}
+
+struct TraceStep: Decodable, Identifiable {
+    let from: String
+    let to: String
+    let relation: String
+    let confidence: TraceConfidence?
+    let direction: String
+    let evidence: [TraceEvidence]
+
+    var id: String { "\(from)-\(to)-\(relation)" }
+}
+
+struct TracePath: Decodable, Identifiable {
+    let target: String
+    let kind: String
+    let label: String
+    let hops: Int
+    let path: [TraceStep]
+
+    var id: String { target }
+}
+
+struct TraceResponse: Decodable {
+    let paths: [TracePath]
+    let notice: String
+}
+
+@MainActor
+final class EvidenceTraceViewModel: ObservableObject {
+    @Published var paths: [TracePath] = []
+    @Published var notice = ""
+    @Published var isLoading = false
+    @Published var errorMessage = ""
+    @Published var hasLoaded = false
+
+    func loadTrace(caseID: String) async {
+        guard !isLoading else { return }
+
+        isLoading = true
+        errorMessage = ""
+
+        var components = URLComponents(string: "\(baseURL)/api/trace")
+        components?.queryItems = [
+            URLQueryItem(name: "id", value: caseID),
+            URLQueryItem(name: "depth", value: "3")
+        ]
+
+        guard let url = components?.url else {
+            errorMessage = "Invalid trace address."
+            isLoading = false
+            return
+        }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+
+            guard let http = response as? HTTPURLResponse else {
+                throw URLError(.badServerResponse)
+            }
+
+            guard http.statusCode == 200 else {
+                if http.statusCode == 404 {
+                    errorMessage = "No traceable connections were found for this case."
+                } else if http.statusCode == 401 {
+                    errorMessage = "Your session expired. Please sign in again."
+                } else {
+                    errorMessage = "Trace request failed: \(http.statusCode)"
+                }
+
+                hasLoaded = true
+                isLoading = false
+                return
+            }
+
+            let result = try JSONDecoder().decode(TraceResponse.self, from: data)
+            paths = result.paths
+            notice = result.notice
+            hasLoaded = true
+        } catch {
+            errorMessage = "Could not load evidence connections."
+            hasLoaded = true
+        }
+
+        isLoading = false
+    }
+}
+
+// MARK: - Case Detail Screen
+
+struct CaseDetailSheet: View {
+    let caseItem: InvestigationCase
+
+    @StateObject private var model = CaseDetailViewModel()
+    @StateObject private var traceModel = EvidenceTraceViewModel()
+
+    @State private var showAllTracePaths = false
+    @State private var expandedTraceIDs: Set<String> = []
+
+    private var visibleTracePaths: [TracePath] {
+        showAllTracePaths ? traceModel.paths : Array(traceModel.paths.prefix(5))
+    }
+
+    var body: some View {
+        Group {
+            if model.isLoading && model.detail == nil {
+                ProgressView("Loading case investigation...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let detail = model.detail {
+                caseContent(detail)
+            } else if !model.errorMessage.isEmpty {
+                errorView
+            } else {
+                ProgressView("Loading case...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("Case Details")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task {
+                        await model.loadCase(caseID: caseItem.id)
+                        resetTrace()
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .disabled(model.isLoading)
+            }
+        }
+        .task {
+            if model.detail == nil {
+                await model.loadCase(caseID: caseItem.id)
+            }
+        }
+    }
+
+    private func resetTrace() {
+        traceModel.hasLoaded = false
+        traceModel.paths = []
+        traceModel.errorMessage = ""
+        showAllTracePaths = false
+        expandedTraceIDs = []
+    }
+
+    private func caseContent(_ detail: CaseDetailResponse) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                caseHeader(detail)
+
+                if !detail.notice.isEmpty {
+                    noticeCard(detail.notice)
+                }
+
+                if !detail.facts.isEmpty {
+                    factsSection(detail.facts)
+                }
+
+                timelineSection(detail.events)
+                evidenceTraceSection
+                observationsSection(detail.flags)
+                actionsSection(detail.actions)
+
+                Text("This reconstruction is based on supplied records. It does not establish causation, conformity, or ISO certification. A qualified reviewer must verify the evidence.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+            }
+            .padding()
+        }
+        .refreshable {
+            await model.loadCase(caseID: caseItem.id)
+            resetTrace()
+        }
+    }
+
+    // MARK: Header
+
+    private func caseHeader(_ detail: CaseDetailResponse) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 35))
+                    .foregroundStyle(.orange)
+
+                Spacer()
+
+                Text(caseItem.kind.uppercased())
+                    .font(.caption.bold())
+                    .tracking(1)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.orange.opacity(0.12))
+                    .clipShape(Capsule())
+            }
+
+            Text(caseItem.label)
+                .font(.title2.bold())
+
+            Text(detail.id)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+
+            if !detail.asOf.isEmpty {
+                Label("Assessment date: \(detail.asOf)", systemImage: "calendar")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 10) {
+                caseMetric("Events", "\(detail.events.count)", "clock")
+                caseMetric("Observations", "\(detail.flags.count)", "exclamationmark.triangle")
+                caseMetric("Actions", "\(detail.actions.count)", "checklist")
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func caseMetric(_ title: String, _ value: String, _ icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Image(systemName: icon).foregroundStyle(.orange)
+            Text(value).font(.title2.bold())
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Color(.tertiarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func noticeCard(_ notice: String) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label("Investigation Notice", systemImage: "info.circle.fill")
+                .font(.headline)
+                .foregroundStyle(.orange)
+
+            Text(notice)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    // MARK: Facts
+
+    private func factsSection(_ facts: [CaseFact]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Key Facts", "Information identified in the records")
+
+            ForEach(facts) { fact in
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(fact.label).font(.subheadline.bold())
+                    Text(fact.value)
+                        .font(.title2.bold())
+                        .foregroundStyle(.orange)
+
+                    if !fact.detail.isEmpty {
+                        Text(fact.detail)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    evidenceList(fact.evidence)
+                }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(.secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+            }
+        }
+    }
+
+    // MARK: Timeline
+
+    private func timelineSection(_ events: [CaseEvent]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Evidence Timeline", "Events reconstructed from available records")
+
+            if events.isEmpty {
+                emptyCard("No Timeline Events", "No dated events could be reconstructed from the available records.")
+            } else {
+                ForEach(events) { event in
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(spacing: 4) {
+                            Circle()
+                                .fill(event.future ? Color.orange : Color.green)
+                                .frame(width: 11, height: 11)
+
+                            Rectangle()
+                                .fill(Color.gray.opacity(0.3))
+                                .frame(width: 2)
+                                .frame(minHeight: 45)
+                        }
+                        .frame(width: 12)
+
+                        VStack(alignment: .leading, spacing: 9) {
+                            HStack(alignment: .top) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(event.label).font(.subheadline.bold())
+                                    Text(event.date)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                Spacer()
+
+                                Text(event.kind.replacingOccurrences(of: "_", with: " ").capitalized)
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(event.future ? .orange : .secondary)
+                            }
+
+                            if !event.note.isEmpty {
+                                Text(event.note)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            if event.future {
+                                Label("After assessment date", systemImage: "clock")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+
+                            evidenceList(event.evidence)
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(.secondarySystemBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Evidence Trace
+
+    private var evidenceTraceSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Evidence Trace", "Explore connections between records")
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .font(.title2)
+                        .foregroundStyle(.orange)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Investigation Connections")
+                            .font(.subheadline.bold())
+
+                        Text("Trace related records up to 3 connections away.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+                }
+
+                Button {
+                    Task {
+                        await traceModel.loadTrace(caseID: caseItem.id)
+                    }
+                } label: {
+                    HStack {
+                        if traceModel.isLoading {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "point.3.connected.trianglepath.dotted")
+                            Text(traceModel.hasLoaded ? "Reload Connections" : "Explore Connections")
+                                .fontWeight(.semibold)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                    .background(Color.orange)
+                    .foregroundStyle(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                .disabled(traceModel.isLoading)
+
+                if traceModel.isLoading {
+                    ProgressView("Tracing evidence connections...")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+
+                if !traceModel.errorMessage.isEmpty {
+                    Label(traceModel.errorMessage, systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 5)
+                }
+
+                if traceModel.hasLoaded && traceModel.errorMessage.isEmpty {
+                    if traceModel.paths.isEmpty {
+                        emptyCard(
+                            "No Connections Found",
+                            "The backend did not return connected records for this case."
+                        )
+                    } else {
+                        connectionSummary
+
+                        VStack(spacing: 10) {
+                            ForEach(visibleTracePaths) { path in
+                                tracePathCard(path)
+                            }
+                        }
+
+                        if traceModel.paths.count > 5 {
+                            Button {
+                                withAnimation(.easeInOut) {
+                                    showAllTracePaths.toggle()
+                                }
+                            } label: {
+                                HStack {
+                                    Text(showAllTracePaths ? "Show Fewer" : "Show All \(traceModel.paths.count) Connections")
+                                    Spacer()
+                                    Image(systemName: showAllTracePaths ? "chevron.up" : "chevron.down")
+                                }
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.orange)
+                                .padding()
+                                .background(Color(.tertiarySystemGroupedBackground))
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if !traceModel.notice.isEmpty {
+                            Text(traceModel.notice)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 4)
+                        }
+                    }
+                }
+            }
+            .padding()
+            .background(Color(.secondarySystemBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+        }
+    }
+
+    private var connectionSummary: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .font(.title2)
+                .foregroundStyle(.orange)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(traceModel.paths.count) Connected Records")
+                    .font(.headline)
+
+                Text("Showing \(visibleTracePaths.count) connections")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+        }
+        .padding()
+        .background(Color(.tertiarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func tracePathCard(_ path: TracePath) -> some View {
+        DisclosureGroup(
+            isExpanded: Binding(
+                get: { expandedTraceIDs.contains(path.id) },
+                set: { isExpanded in
+                    if isExpanded {
+                        expandedTraceIDs.insert(path.id)
+                    } else {
+                        expandedTraceIDs.remove(path.id)
+                    }
+                }
+            )
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                Divider()
+
+                ForEach(Array(path.path.enumerated()), id: \.offset) { index, step in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 7) {
+                            Image(systemName: "arrow.right.circle.fill")
+                                .foregroundStyle(.orange)
+
+                            Text(step.relation.replacingOccurrences(of: "_", with: " ").capitalized)
+                                .font(.caption.bold())
+                        }
+
+                        Text("\(step.from) → \(step.to)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+
+                        HStack(spacing: 12) {
+                            Label(step.direction.capitalized, systemImage: "arrow.left.arrow.right")
+
+                            if let confidence = step.confidence {
+                                Text("Confidence: \(confidence.value)")
+                            }
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                        if !step.evidence.isEmpty {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Label("Supporting Sources", systemImage: "doc.text")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.orange)
+
+                                ForEach(step.evidence) { evidence in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(evidence.file ?? "Source document")
+                                            .font(.caption.bold())
+                                            .textSelection(.enabled)
+
+                                        if let location = evidence.location {
+                                            Text("Location: \(location)")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .textSelection(.enabled)
+                                        }
+                                    }
+                                    .padding(8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color(.secondarySystemGroupedBackground))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(Color(.tertiarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                    if index < path.path.count - 1 {
+                        Image(systemName: "arrow.down")
+                            .font(.caption.bold())
+                            .foregroundStyle(.orange)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.triangle.branch")
+                    .foregroundStyle(.orange)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(path.label)
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+
+                    Text("\(path.kind.capitalized) • \(path.hops) connection(s)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Image(systemName: expandedTraceIDs.contains(path.id) ? "chevron.up" : "chevron.down")
+                    .font(.caption.bold())
+                    .foregroundStyle(.orange)
+            }
+            .padding()
+            .background(Color(.tertiarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .tint(.orange)
+    }
+
+    // MARK: Observations
+
+    private func observationsSection(_ flags: [CaseFlag]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Review Observations", "Items that need investigation or verification")
+
+            if flags.isEmpty {
+                emptyCard("No Observations", "No review observations were returned for this case.")
+            } else {
+                ForEach(flags) { flag in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(flag.title).font(.subheadline.bold())
+                                Text(flag.kind.replacingOccurrences(of: "_", with: " ").capitalized)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+
+                            Spacer()
+                        }
+
+                        Text(flag.detail)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+
+                        evidenceList(flag.evidence)
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                }
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    private func actionsSection(_ actions: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Recommended Actions", "Suggested next steps for the reviewer")
+
+            if actions.isEmpty {
+                emptyCard("No Actions Returned", "The backend did not return recommended actions.")
+            } else {
+                ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
+                    HStack(alignment: .top, spacing: 12) {
+                        Text("\(index + 1)")
+                            .font(.caption.bold())
+                            .foregroundStyle(.white)
+                            .frame(width: 25, height: 25)
+                            .background(Color.orange)
+                            .clipShape(Circle())
+
+                        Text(action)
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding()
+                    .background(Color(.secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                }
+            }
+        }
+    }
+
+    // MARK: Evidence Sources
+
+    @ViewBuilder
+    private func evidenceList(_ evidence: [CaseEvidence]) -> some View {
+        if !evidence.isEmpty {
+            VStack(alignment: .leading, spacing: 7) {
+                Label("Source Evidence", systemImage: "doc.text")
+                    .font(.caption.bold())
+                    .foregroundStyle(.orange)
+
+                ForEach(evidence) { item in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.file)
+                            .font(.caption.bold())
+                            .textSelection(.enabled)
+
+                        Text("Location: \(item.location)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+
+                        if let excerpt = item.excerpt, !excerpt.isEmpty {
+                            Text(excerpt)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(5)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.tertiarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                }
+            }
+        }
+    }
+
+    // MARK: Shared
+
+    private func sectionTitle(_ title: String, _ subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.title3.bold())
+            Text(subtitle).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func emptyCard(_ title: String, _ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(.subheadline.bold())
+            Text(message).font(.caption).foregroundStyle(.secondary)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var errorView: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.largeTitle)
+                .foregroundStyle(.orange)
+
+            Text("Unable to Load Case").font(.headline)
+
+            Text(model.errorMessage)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            Button("Try Again") {
+                Task { await model.loadCase(caseID: caseItem.id) }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - Evidence Models
+
+struct EvidenceDocument: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let path: String
+    let status: String
+    let sha: String?
+    let blockCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, path, status, sha, blocks
+        case blockCount = "block_count"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Unnamed document"
+        path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "unknown"
+        sha = try c.decodeIfPresent(String.self, forKey: .sha)
+
+        if let count = try? c.decode(Int.self, forKey: .blockCount) {
+            blockCount = count
+        } else if let blocks = try? c.decode([[String: String]].self, forKey: .blocks) {
+            blockCount = blocks.count
+        } else {
+            blockCount = 0
+        }
+    }
+}
+
+struct EvidenceBlock: Decodable, Identifiable {
+    let location: String
+    let text: String
+
+    var id: String { "\(location)-\(text.hashValue)" }
+}
+
+struct EvidenceDocumentDetail: Decodable {
+    let id: String
+    let name: String
+    let path: String
+    let status: String
+    let sha: String?
+    let blocks: [EvidenceBlock]
+}
+
+// MARK: - Evidence View Model
+
+enum EvidenceFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case indexed = "Indexed"
+    case visionNeeded = "Vision Needed"
+    case duplicate = "Duplicate"
+
+    var id: String { rawValue }
+
+    var statusValue: String? {
+        switch self {
+        case .all: return nil
+        case .indexed: return "indexed"
+        case .visionNeeded: return "vision_needed"
+        case .duplicate: return "duplicate"
+        }
+    }
+}
+
+@MainActor
+final class EvidenceViewModel: ObservableObject {
+    @Published var documents: [EvidenceDocument] = []
+    @Published var isLoading = false
+    @Published var errorMessage = ""
+
+    var indexedCount: Int { documents.filter { $0.status == "indexed" }.count }
+    var visionNeededCount: Int { documents.filter { $0.status == "vision_needed" }.count }
+    var duplicateCount: Int { documents.filter { $0.status == "duplicate" }.count }
+
+    func loadDocuments() async {
+        isLoading = true
+        errorMessage = ""
+
+        guard let url = URL(string: "\(baseURL)/api/assessment") else {
+            errorMessage = "Invalid server address."
+            isLoading = false
+            return
+        }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+
+            guard let http = response as? HTTPURLResponse,
+                  http.statusCode == 200 else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                errorMessage = code == 401
+                    ? "Your session expired. Please sign in again."
+                    : "Unable to load evidence. Server error: \(code)"
+                isLoading = false
+                return
+            }
+
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            let documentData = try JSONSerialization.data(
+                withJSONObject: json["documents"] ?? []
+            )
+
+            documents = try JSONDecoder().decode([EvidenceDocument].self, from: documentData)
+        } catch {
+            errorMessage = "Could not load evidence documents."
+        }
+
+        isLoading = false
+    }
+}
+
+// MARK: - Evidence Vault
+
+struct EvidenceView: View {
+    @StateObject private var model = EvidenceViewModel()
+    @State private var searchText = ""
+    @State private var selectedFilter: EvidenceFilter = .all
+    @State private var showProcessingOverview = false
+
+    private var filteredDocuments: [EvidenceDocument] {
+        model.documents.filter { document in
+            let matchesSearch = searchText.isEmpty ||
+                document.name.localizedCaseInsensitiveContains(searchText) ||
+                document.id.localizedCaseInsensitiveContains(searchText)
+
+            let matchesFilter = selectedFilter.statusValue == nil ||
+                document.status == selectedFilter.statusValue
+
+            return matchesSearch && matchesFilter
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if model.isLoading && model.documents.isEmpty {
+                    ProgressView("Loading documents...")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(AuditTheme.background)
+
+                } else if !model.errorMessage.isEmpty && model.documents.isEmpty {
+                    errorView
+
+                } else {
+                    documentLibrary
+                }
+            }
+            .navigationTitle("Documents")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await model.loadDocuments() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(model.isLoading)
+                }
+            }
+            .task {
+                await model.loadDocuments()
+            }
+        }
+        .tint(AuditTheme.accent)
+    }
+
+    // MARK: Library
+
+    private var documentLibrary: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+
+                header
+
+                searchBar
+
+                processingOverview
+
+                filterSection
+
+                documentsSection
+
+                Text("Verify extracted content before using it as audit evidence.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
+            }
+            .padding()
+        }
+        .background(AuditTheme.background)
+        .refreshable {
+            await model.loadDocuments()
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("EVIDENCE WORKSPACE")
+                        .font(.caption.bold())
+                        .tracking(1.4)
+                        .foregroundStyle(AuditTheme.accent)
+
+                    Text("Document Library")
+                        .font(.largeTitle.bold())
+                }
+
+                Spacer()
+
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 30))
+                    .foregroundStyle(AuditTheme.accent)
+            }
+
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(.green)
+                    .frame(width: 7, height: 7)
+
+                Text("\(model.documents.count) documents")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+
+                Text("•")
+
+                Text("\(model.indexedCount) indexed")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: Search
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(AuditTheme.accent)
+
+            TextField("Search documents or IDs", text: $searchText)
+                .font(.subheadline)
+                .autocorrectionDisabled()
+
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+        .background(AuditTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 13))
+        .overlay {
+            RoundedRectangle(cornerRadius: 13)
+                .stroke(AuditTheme.border, lineWidth: 1)
+        }
+    }
+
+    // MARK: Processing Overview
+
+    private var processingOverview: some View {
+        DisclosureGroup(isExpanded: $showProcessingOverview) {
+            HStack(spacing: 10) {
+                compactStat(
+                    title: "Indexed",
+                    count: model.indexedCount,
+                    color: .green,
+                    icon: "checkmark.circle.fill"
+                )
+
+                compactStat(
+                    title: "Vision",
+                    count: model.visionNeededCount,
+                    color: AuditTheme.accent,
+                    icon: "eye.fill"
+                )
+
+                compactStat(
+                    title: "Duplicates",
+                    count: model.duplicateCount,
+                    color: .gray,
+                    icon: "doc.on.doc.fill"
+                )
+            }
+            .padding(.top, 12)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "chart.bar.fill")
+                    .foregroundStyle(AuditTheme.accent)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Processing Overview")
+                        .font(.subheadline.bold())
+
+                    Text("View document processing status")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Text("\(model.indexedCount)/\(model.documents.count)")
+                    .font(.caption.bold())
+                    .foregroundStyle(AuditTheme.accent)
+            }
+        }
+        .tint(AuditTheme.accent)
+        .padding(14)
+        .background(AuditTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 15))
+        .overlay {
+            RoundedRectangle(cornerRadius: 15)
+                .stroke(AuditTheme.border, lineWidth: 1)
+        }
+    }
+
+    private func compactStat(
+        title: String,
+        count: Int,
+        color: Color,
+        icon: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Image(systemName: icon)
+                .font(.caption)
+                .foregroundStyle(color)
+
+            Text("\(count)")
+                .font(.title2.bold())
+
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(11)
+        .background(AuditTheme.background)
+        .clipShape(RoundedRectangle(cornerRadius: 11))
+    }
+
+    // MARK: Filters
+
+    private var filterSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("FILTER")
+                .font(.caption2.bold())
+                .tracking(1.1)
+                .foregroundStyle(.secondary)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(EvidenceFilter.allCases) { filter in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                selectedFilter = filter
+                            }
+                        } label: {
+                            Text(filter.rawValue)
+                                .font(.caption.bold())
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .background(
+                                    selectedFilter == filter
+                                        ? AuditTheme.accent
+                                        : AuditTheme.surface
+                                )
+                                .foregroundStyle(
+                                    selectedFilter == filter
+                                        ? .black
+                                        : .primary
+                                )
+                                .clipShape(Capsule())
+                                .overlay {
+                                    Capsule()
+                                        .stroke(
+                                            selectedFilter == filter
+                                                ? Color.clear
+                                                : AuditTheme.border,
+                                            lineWidth: 1
+                                        )
+                                }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Document List
+
+    private var documentsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(selectedFilter == .all ? "All Documents" : selectedFilter.rawValue)
+                        .font(.title3.bold())
+
+                    Text("Select a document to inspect its contents")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Text("\(filteredDocuments.count)")
+                    .font(.title2.bold())
+                    .foregroundStyle(AuditTheme.accent)
+            }
+
+            if filteredDocuments.isEmpty {
+                ContentUnavailableView.search(text: searchText)
+                    .frame(maxWidth: .infinity)
+                    .padding(20)
+                    .background(AuditTheme.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 15))
+            } else {
+                LazyVStack(spacing: 9) {
+                    ForEach(filteredDocuments) { document in
+                        NavigationLink {
+                            EvidenceDetailView(document: document)
+                        } label: {
+                            EvidenceDocumentRow(document: document)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Error
+
+    private var errorView: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.largeTitle)
+                .foregroundStyle(AuditTheme.accent)
+
+            Text(model.errorMessage)
+                .multilineTextAlignment(.center)
+
+            Button("Try Again") {
+                Task { await model.loadDocuments() }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(AuditTheme.accent)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AuditTheme.background)
+    }
+}
+// MARK: - Evidence Document Row
+
+struct EvidenceDocumentRow: View {
+    let document: EvidenceDocument
+
+    private var statusColor: Color {
+        switch document.status {
+        case "indexed": return .green
+        case "vision_needed": return AuditTheme.accent
+        case "duplicate": return .gray
+        default: return .secondary
+        }
+    }
+
+    private var statusLabel: String {
+        switch document.status {
+        case "indexed": return "Indexed"
+        case "vision_needed": return "Vision Needed"
+        case "duplicate": return "Duplicate"
+        default:
+            return document.status
+                .replacingOccurrences(of: "_", with: " ")
+                .capitalized
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+
+            // Document icon
+            Image(systemName: "doc.text.fill")
+                .font(.system(size: 17))
+                .foregroundStyle(AuditTheme.accent)
+                .frame(width: 40, height: 40)
+                .background(AuditTheme.accent.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+
+            // Document information
+            VStack(alignment: .leading, spacing: 5) {
+                Text(document.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+
+                HStack(spacing: 8) {
+                    Text("\(document.blockCount) blocks")
+                        .foregroundStyle(.secondary)
+
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 5, height: 5)
+
+                    Text(statusLabel)
+                        .foregroundStyle(statusColor)
+                        .fontWeight(.medium)
+                }
+                .font(.caption2)
+            }
+
+            Spacer(minLength: 4)
+
+            // Navigation indicator
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AuditTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(AuditTheme.border, lineWidth: 1)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+// MARK: - Evidence Detail View Model
+
+@MainActor
+final class EvidenceDetailViewModel: ObservableObject {
+    @Published var detail: EvidenceDocumentDetail?
+    @Published var isLoading = false
+    @Published var errorMessage = ""
+
+    func loadDetail(documentID: String) async {
+        isLoading = true
+        errorMessage = ""
+
+        guard let encodedID = documentID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(baseURL)/api/evidence/\(encodedID)") else {
+            errorMessage = "Invalid document address."
+            isLoading = false
+            return
+        }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+
+            guard let http = response as? HTTPURLResponse,
+                  http.statusCode == 200 else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                errorMessage = code == 401
+                    ? "Your session expired. Please sign in again."
+                    : "Unable to load document. Server error: \(code)"
+                isLoading = false
+                return
+            }
+
+            detail = try JSONDecoder().decode(EvidenceDocumentDetail.self, from: data)
+        } catch {
+            errorMessage = "Could not load the document details."
+        }
+
+        isLoading = false
+    }
+}
+
+// MARK: - Evidence Detail
+
+
+struct EvidenceDetailView: View {
+    let document: EvidenceDocument
+    @StateObject private var model = EvidenceDetailViewModel()
+
+    var body: some View {
+        Group {
+            if model.isLoading && model.detail == nil {
+                loadingView
+            } else if let detail = model.detail {
+                detailContent(detail)
+            } else {
+                errorView
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AuditTheme.background)
+        .navigationTitle("Document Details")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task {
+                        await model.loadDetail(documentID: document.id)
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .disabled(model.isLoading)
+            }
+        }
+        .task {
+            if model.detail == nil {
+                await model.loadDetail(documentID: document.id)
+            }
+        }
+    }
+
+    private var loadingView: some View {
+        VStack(spacing: 14) {
+            ProgressView()
+                .tint(AuditTheme.accent)
+                .scaleEffect(1.3)
+
+            Text("Loading document...")
+                .font(.headline)
+
+            Text("Retrieving document information and extracted evidence.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding()
+    }
+
+    private var errorView: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "doc.text.magnifyingglass")
+                .font(.system(size: 42))
+                .foregroundStyle(AuditTheme.accent)
+
+            Text("Document Details Unavailable")
+                .font(.title3.bold())
+
+            Text(model.errorMessage.isEmpty
+                 ? "No document information was returned. Try loading it again."
+                 : model.errorMessage)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            Button {
+                Task {
+                    await model.loadDetail(documentID: document.id)
+                }
+            } label: {
+                Label("Try Again", systemImage: "arrow.clockwise")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                    .background(AuditTheme.accent)
+                    .foregroundStyle(.black)
+                    .clipShape(RoundedRectangle(cornerRadius: 13))
+            }
+            .disabled(model.isLoading)
+            .padding(.top, 8)
+        }
+        .padding(25)
+    }
+
+    private func detailContent(_ detail: EvidenceDocumentDetail) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                documentHeader(detail)
+                documentInformation(detail)
+                extractedEvidence(detail)
+
+                Text("Extracted content should be reviewed by a human before it is used as audit evidence.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+            }
+            .padding()
+        }
+        .background(AuditTheme.background)
+        .refreshable {
+            await model.loadDetail(documentID: document.id)
+        }
+    }
+
+    private func documentHeader(_ detail: EvidenceDocumentDetail) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Image(systemName: "doc.text.fill")
+                    .font(.system(size: 30))
+                    .foregroundStyle(AuditTheme.accent)
+                    .frame(width: 58, height: 58)
+                    .background(AuditTheme.accent.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+
+                Spacer()
+
+                statusBadge(detail.status)
+            }
+
+            Text(detail.name)
+                .font(.title2.bold())
+                .textSelection(.enabled)
+
+            Text("DOCUMENT RECORD")
+                .font(.caption2.bold())
+                .tracking(1.3)
+                .foregroundStyle(AuditTheme.accent)
+
+            HStack(spacing: 18) {
+                Label("\(detail.blocks.count) blocks", systemImage: "text.alignleft")
+                Label("Evidence file", systemImage: "folder")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AuditTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 19))
+        .overlay {
+            RoundedRectangle(cornerRadius: 19)
+                .stroke(AuditTheme.border, lineWidth: 1)
+        }
+    }
+
+    private func statusBadge(_ status: String) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(statusColor(status))
+                .frame(width: 7, height: 7)
+
+            Text(statusLabel(status).uppercased())
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.7)
+        }
+        .foregroundStyle(statusColor(status))
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(statusColor(status).opacity(0.12))
+        .clipShape(Capsule())
+    }
+
+    private func documentInformation(_ detail: EvidenceDocumentDetail) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Document Information", systemImage: "info.circle.fill")
+                .font(.headline)
+                .foregroundStyle(AuditTheme.accent)
+
+            infoRow("Document ID", detail.id)
+            Divider().overlay(AuditTheme.border)
+
+            infoRow("File Path", detail.path)
+            Divider().overlay(AuditTheme.border)
+
+            infoRow("Processing Status", statusLabel(detail.status))
+            Divider().overlay(AuditTheme.border)
+
+            infoRow("Extracted Blocks", "\(detail.blocks.count)")
+
+            if let sha = detail.sha, !sha.isEmpty {
+                Divider().overlay(AuditTheme.border)
+                infoRow("File Hash", sha)
+            }
+        }
+        .padding(17)
+        .background(AuditTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 17))
+        .overlay {
+            RoundedRectangle(cornerRadius: 17)
+                .stroke(AuditTheme.border, lineWidth: 1)
+        }
+    }
+
+    private func extractedEvidence(_ detail: EvidenceDocumentDetail) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Extracted Evidence")
+                        .font(.title3.bold())
+
+                    Text("Content detected in this document")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Text("\(detail.blocks.count)")
+                    .font(.title2.bold())
+                    .foregroundStyle(AuditTheme.accent)
+            }
+
+            if detail.blocks.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .font(.system(size: 30))
+                        .foregroundStyle(.secondary)
+
+                    Text("No Extracted Blocks")
+                        .font(.headline)
+
+                    Text("No text blocks are currently available for this document.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(25)
+                .background(AuditTheme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 15))
+            } else {
+                LazyVStack(spacing: 12) {
+                    ForEach(Array(detail.blocks.enumerated()), id: \.offset) { index, block in
+                        VStack(alignment: .leading, spacing: 11) {
+                            HStack {
+                                Text("BLOCK \(index + 1)")
+                                    .font(.caption2.bold())
+                                    .tracking(1)
+                                    .foregroundStyle(AuditTheme.accent)
+
+                                Spacer()
+
+                                Text(block.location)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+
+                            Divider().overlay(AuditTheme.border)
+
+                            Text(block.text)
+                                .font(.subheadline)
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(15)
+                        .background(AuditTheme.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 15))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 15)
+                                .stroke(AuditTheme.border, lineWidth: 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func infoRow(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title.uppercased())
+                .font(.caption2.bold())
+                .tracking(0.8)
+                .foregroundStyle(.secondary)
+
+            Text(value.isEmpty ? "Not available" : value)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func statusLabel(_ status: String) -> String {
+        switch status {
+        case "indexed": return "Indexed"
+        case "vision_needed": return "Vision Needed"
+        case "duplicate": return "Duplicate"
+        default: return status.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    private func statusColor(_ status: String) -> Color {
+        switch status {
+        case "indexed": return .green
+        case "vision_needed": return AuditTheme.accent
+        case "duplicate": return .gray
+        default: return .secondary
+        }
+    }
+}
+
+
+// MARK: - AI Coach Models
+
+struct AICoachResponse: Decodable {
+    let text: String?
+    let provider: String?
+    let notice: String?
+}
+
+// MARK: - AI Coach View Model
+
+@MainActor
+final class AICoachViewModel: ObservableObject {
+    @Published var question = ""
+    @Published var selectedMode = "coach"
+    @Published var response: AICoachResponse?
+    @Published var isLoading = false
+    @Published var errorMessage = ""
+
+    func askCoach() async {
+        guard !isLoading else { return }
+
+        let trimmed = question.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+
+        guard !trimmed.isEmpty else {
+            errorMessage = "Enter a question first."
+            return
+        }
+
+        isLoading = true
+        errorMessage = ""
+        response = nil
+
+        defer {
+            isLoading = false
+        }
+
+        guard let url = URL(string: "\(baseURL)/api/assist") else {
+            errorMessage = "Invalid server address."
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(
+            "application/json",
+            forHTTPHeaderField: "Content-Type"
+        )
+
+        let body: [String: Any] = [
+            "question": trimmed,
+            "mode": selectedMode,
+            "external": true
+        ]
+
+        do {
+            request.httpBody = try JSONSerialization.data(
+                withJSONObject: body
+            )
+
+            let (data, serverResponse) =
+                try await URLSession.shared.data(for: request)
+
+            guard let http = serverResponse as? HTTPURLResponse else {
+                errorMessage = "Invalid server response."
+                return
+            }
+
+            guard http.statusCode == 200 else {
+                let serverMessage = String(data: data, encoding: .utf8) ?? "No details returned."
+
+                if http.statusCode == 401 {
+                    errorMessage = "Your session expired. Please sign in again."
+                } else {
+                    errorMessage = "Server error \(http.statusCode): \(serverMessage)"
+                }
+                return
+            }
+
+            let decodedResponse = try JSONDecoder().decode(
+                AICoachResponse.self,
+                from: data
+            )
+
+            guard let text = decodedResponse.text,
+                  !text.trimmingCharacters(
+                    in: .whitespacesAndNewlines
+                  ).isEmpty else {
+                errorMessage = "The server returned an empty response."
+                return
+            }
+
+            self.response = decodedResponse
+
+        } catch {
+            errorMessage = "Could not connect to AuditForge. Check that your backend is running."
+        }
+    }
+}
+
+// MARK: - AI Coach
+
+struct AICoachView: View {
+    @StateObject private var model = AICoachViewModel()
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 32))
+                                .foregroundStyle(.orange)
+
+                            Text("AI Quality Coach")
+                                .font(.title2.bold())
+                        }
+
+                        Text("Ask questions about quality findings, evidence, and audit preparation.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+  
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Choose a mode").font(.headline)
+
+                        Picker("Mode", selection: $model.selectedMode) {
+                            Text("Coach").tag("coach")
+                            Text("Audit Practice").tag("audit")
+                            Text("Draft").tag("draft")
+                        }
+                        .pickerStyle(.segmented)
+
+                        Text(modeDescription)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding()
+                    .background(Color(.secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Your Question").font(.headline)
+
+                        TextEditor(text: $model.question)
+                            .frame(minHeight: 120)
+                            .padding(8)
+                            .background(Color(.tertiarySystemGroupedBackground))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay(alignment: .topLeading) {
+                                if model.question.isEmpty {
+                                    Text("Example: What evidence should we collect to demonstrate effective quality control?")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.tertiary)
+                                        .padding(.horizontal, 13)
+                                        .padding(.vertical, 16)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+
+                        Text("\(model.question.count) / 3000 characters")
+                            .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                        Button {
+                            Task { await model.askCoach() }
+                        } label: {
+                            HStack {
+                                if model.isLoading {
+                                    ProgressView().tint(.white)
+                                } else {
+                                    Image(systemName: "paperplane.fill")
+                                    Text("Ask AuditForge").fontWeight(.semibold)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                            .background(Color.orange)
+                            .foregroundStyle(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                        }
+                        .disabled(
+                            model.isLoading ||
+                            model.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                            model.question.count > 3000
+                        )
+                    }
+
+                    if model.isLoading {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Reviewing your question and available evidence...")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                    }
+
+                    if !model.errorMessage.isEmpty {
+                        Label(model.errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
+                            .padding()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.red.opacity(0.08))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+
+                    if let result = model.response {
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack {
+                                Label("AuditForge Response", systemImage: "sparkles")
+                                    .font(.headline)
+                                    .foregroundStyle(.orange)
+
+                                Spacer()
+
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.green)
+                            }
+
+                            Text(result.text ?? "No response was provided.")
+                                .font(.body)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Divider()
+
+                            if let provider = result.provider {
+                                Text("Mode: \(provider)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            if let notice = result.notice {
+                                Text(notice)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding()
+                        .background(Color(.secondarySystemBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                    }
+
+                    Text("AI-generated guidance is not a certification decision. Verify references and statements against actual records and have a qualified reviewer assess the results.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 4)
+                }
+                .padding()
+            }
+            .background(AuditTheme.background)
+            .navigationTitle("AI Coach")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private var modeDescription: String {
+        switch model.selectedMode {
+        case "audit":
+            return "Practice answering questions an auditor might ask."
+        case "draft":
+            return "Create a draft procedure or quality document for review."
+        default:
+            return "Get explanations and recommended actions based on available evidence."
+        }
+    }
+}
+
+// MARK: - Preview
+
+#Preview {
+    ContentView()
+}
